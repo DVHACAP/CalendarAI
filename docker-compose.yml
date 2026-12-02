@@ -1,0 +1,68 @@
+services:
+  radicale:
+    image: tomsquest/docker-radicale:latest
+    volumes:
+      - ./config/radicale/config:/config/config:ro
+      - ./config/radicale/users:/config/users:ro
+      - radicale-data:/data
+    ports:
+      - "5232:5232"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5232')"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
+  calendar-mcp:
+    image: ghcr.io/gelse/caldav-mcp:latest
+    environment:
+      CALDAV_URL: http://radicale:5232/
+      CALDAV_USERNAME: demo
+      CALDAV_PASSWORD: demo
+      CALDAV_MCP_API_KEY: dev-token
+      TZ: Europe/Bucharest
+    depends_on:
+      radicale:
+        condition: service_healthy
+    ports:
+      - "8600:8080"
+    restart: on-failure
+
+  proxy:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    environment:
+      DATABASE_URL: sqlite:////data/app.db
+      CALENDAR_BACKEND: mcp
+      CALENDAR_MCP_URL: http://calendar-mcp:8080/mcp
+      CALENDAR_MCP_API_KEY: dev-token
+      RADICALE_URL: http://radicale:5232
+      RADICALE_USERNAME: demo
+      RADICALE_PASSWORD: demo
+      RADICALE_CALENDAR: calendar
+      CONFIRM_TIMEOUT_SECONDS: 120
+      # Compose citește aceste valori din .env (care nu intră în imagine).
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
+      ASSISTANT_TODAY: ${ASSISTANT_TODAY:-}
+    volumes:
+      - proxy-data:/data
+    ports:
+      - "8000:8000"
+    depends_on:
+      radicale:
+        condition: service_healthy
+      calendar-mcp:
+        condition: service_started
+
+  web:
+    build: ./frontend
+    ports:
+      - "5173:80"
+    depends_on:
+      - proxy
+
+volumes:
+  radicale-data:
+  proxy-data:

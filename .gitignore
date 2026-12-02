@@ -218,3 +218,25 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# --- Poarta (proxy MCP pentru calendar) ---
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+node_modules/
+dist/
+data/app.db
+data/*.db
+*.db
+.DS_Store
+.env
+backend/.env
+.playwright-mcp/
+.impeccable/review/
+.impeccable/config.local.json
+
+# Setari locale Claude Code si cache-ul hook-ului Impeccable
+.claude/settings.local.json
+.impeccable/hook.cache.json
+frontend/node_modules/

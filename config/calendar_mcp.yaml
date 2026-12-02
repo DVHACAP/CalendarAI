@@ -1,0 +1,42 @@
+transport: http
+url: http://calendar-mcp:8080/mcp
+calendar_name: calendar
+occurrence_scope: exdate
+tools:
+  list_events:
+    name: caldav_get_events
+    arguments:
+      start: start
+      end: end
+      calendar_name: calendar_name
+  get_event:
+    name: caldav_get_event_by_uid
+    arguments:
+      event_id: uid
+      calendar_name: calendar_name
+  create_event:
+    name: caldav_create_event
+    arguments:
+      title: summary
+      start: start
+      end: end
+      location: location
+      description: description
+      attendees: attendees
+      recurrence: rrule
+      calendar_name: calendar_name
+  update_event:
+    name: caldav_update_event
+    arguments:
+      event_id: uid
+      title: summary
+      start: start
+      end: end
+      location: location
+      description: description
+      calendar_name: calendar_name
+  delete_event:
+    name: caldav_delete_event
+    arguments:
+      event_id: uid
+      calendar_name: calendar_name
