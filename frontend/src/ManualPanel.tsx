@@ -1,44 +1,142 @@
-import { FormEvent, useEffect, useState } from "react";
-import type { EventItem } from "./api";
+import { FormEvent, useEffect, useRef, useState } from "react";
+import type { ApplyResult, EventItem } from "./api";
 import { Repeat } from "./icons";
-import { datePart, longDay, range, toLocalInput, withOffset } from "./time";
+import { clock, datePart, longDay, range, toLocalInput, withOffset } from "./time";
 
 type Props = {
   selected: EventItem | null;
+  /** Evenimentele cu care cel selectat se suprapune deja în calendar. */
+  selectedClashes: EventItem[];
+  /** Un loc liber ales pe grilă; formularul trece pe „Creare” la ziua și ora lui. */
+  slot: { day: string; time: string } | null;
+  /** Lunea săptămânii afișate: ziua implicită pentru un eveniment nou. */
+  monday: string;
   busy: boolean;
-  onSubmit: (operation: Record<string, string>) => void;
+  /** Există o decizie în așteptare deasupra; când dispare, mesajul „alege mai sus” nu mai are sens. */
+  hasPending: boolean;
+  onSubmit: (operation: Record<string, string>) => Promise<ApplyResult | undefined>;
   onClear: () => void;
 };
 
-export function ManualPanel({ selected, busy, onSubmit, onClear }: Props) {
+type Notice = { tone: "go" | "wait"; text: string };
+
+const DONE: Record<string, string> = { create: "Adăugat", update: "Mutat", delete: "Șters" };
+
+function toMinutes(time: string): number {
+  const [h, m] = time.split(":").map(Number);
+  return h * 60 + m;
+}
+
+function fromMinutes(total: number): string {
+  const clamped = Math.min(Math.max(total, 0), 23 * 60 + 59);
+  return `${String(Math.floor(clamped / 60)).padStart(2, "0")}:${String(clamped % 60).padStart(2, "0")}`;
+}
+
+export function ManualPanel({ selected, selectedClashes, slot, monday, busy, hasPending, onSubmit, onClear }: Props) {
   const [op, setOp] = useState("create");
   const [title, setTitle] = useState("");
   const [eventId, setEventId] = useState("");
   const [scope, setScope] = useState("single");
-  const [start, setStart] = useState("");
-  const [end, setEnd] = useState("");
+  const [day, setDay] = useState(monday);
+  const [from, setFrom] = useState("10:00");
+  const [to, setTo] = useState("11:00");
   const [occurrence, setOccurrence] = useState("");
+  const [problem, setProblem] = useState("");
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const titleRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!selected) return;
     setOp((current) => (current === "create" ? "update" : current));
     setEventId(selected.id);
     setTitle(selected.title);
-    setStart(toLocalInput(selected.start));
-    setEnd(toLocalInput(selected.end));
+    setDay(datePart(selected.start));
+    setFrom(clock(selected.start));
+    setTo(clock(selected.end));
     setOccurrence(selected.series_id ? toLocalInput(selected.occurrence_start ?? selected.start) : "");
     setScope("single");
+    setProblem("");
+    setNotice(null);
   }, [selected]);
 
-  function submit(event: FormEvent) {
+  useEffect(() => {
+    if (!slot) return;
+    setOp("create");
+    setTitle("");
+    setEventId("");
+    setScope("single");
+    setOccurrence("");
+    setDay(slot.day);
+    setFrom(slot.time);
+    setTo(fromMinutes(toMinutes(slot.time) + 60));
+    setProblem("");
+    setNotice(null);
+    titleRef.current?.focus();
+  }, [slot]);
+
+  // Fără selecție, un eveniment nou pleacă din săptămâna afișată.
+  useEffect(() => {
+    if (!selected && !slot) setDay(monday);
+  }, [monday]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!hasPending) setNotice((current) => (current?.tone === "wait" ? null : current));
+  }, [hasPending]);
+
+  /** Mutarea orei de început păstrează durata. */
+  function changeFrom(value: string) {
+    if (value && from && to) {
+      const duration = toMinutes(to) - toMinutes(from);
+      if (duration > 0) setTo(fromMinutes(toMinutes(value) + duration));
+    }
+    setFrom(value);
+  }
+
+  const needsTime = op !== "delete";
+  const needsTarget = op !== "create";
+  const start = day && from ? withOffset(`${day}T${from}`) : "";
+  const end = day && to ? withOffset(`${day}T${to}`) : "";
+
+  function check(): string {
+    if (op === "create" && !title.trim()) return "Scrie un titlu pentru eveniment.";
+    if (needsTarget && !eventId.trim()) return "Alege pe grilă evenimentul pe care vrei să-l muți sau să-l ștergi.";
+    if (needsTime) {
+      if (!day) return "Alege ziua.";
+      if (!from || !to) return "Completează ora de început și ora de sfârșit.";
+      if (toMinutes(to) <= toMinutes(from)) return "Ora de sfârșit trebuie să fie după ora de început.";
+    }
+    return "";
+  }
+
+  async function submit(event: FormEvent) {
     event.preventDefault();
+    const issue = check();
+    setProblem(issue);
+    setNotice(null);
+    if (issue) return;
     const operation: Record<string, string> = { op, scope };
-    if (title && op !== "delete") operation.title = title;
+    if (title.trim() && op !== "delete") operation.title = title.trim();
     if (eventId && op !== "create") operation.event_id = eventId;
-    if (start && op !== "delete") operation.start = withOffset(start);
-    if (end && op !== "delete") operation.end = withOffset(end);
+    if (needsTime) {
+      operation.start = start;
+      operation.end = end;
+    }
     if (occurrence && op !== "create" && scope === "single") operation.occurrence_start = withOffset(occurrence);
-    onSubmit(operation);
+    const result = await onSubmit(operation);
+    if (!result) return;
+    const what = op === "delete" ? selected?.title ?? eventId : title.trim();
+    if (result.status === "executed_auto") {
+      const when = needsTime ? `, ${longDay(day)} ${range(start, end)}` : "";
+      setNotice({ tone: "go", text: `${DONE[op]}: ${what}${when}. ${op === "delete" ? "" : "Intervalul era liber."}`.trim() });
+      if (op === "create") setTitle("");
+    } else if (result.status === "pending") {
+      setNotice({
+        tone: "wait",
+        text: result.message.startsWith("Suprapunere")
+          ? `${result.message}. Nu s-a scris încă nimic: alege mai sus ce faci.`
+          : "Așteaptă răspunsul tău mai sus.",
+      });
+    }
   }
 
   function startNew() {
@@ -47,21 +145,19 @@ export function ManualPanel({ selected, busy, onSubmit, onClear }: Props) {
     setTitle("");
     setEventId("");
     setScope("single");
-    setStart("");
-    setEnd("");
     setOccurrence("");
+    setProblem("");
+    setNotice(null);
   }
 
-  const needsTime = op !== "delete";
-  const needsTarget = op !== "create";
   // O mutare fără nicio schimbare nu are ce executa; poarta o refuză oricum.
   const unchanged =
     op === "update" &&
     selected !== null &&
     eventId === selected.id &&
     title === selected.title &&
-    withOffset(start) === selected.start &&
-    withOffset(end) === selected.end;
+    start === selected.start &&
+    end === selected.end;
 
   return (
     <div className="manual">
@@ -72,7 +168,7 @@ export function ManualPanel({ selected, busy, onSubmit, onClear }: Props) {
               {selected.series_id ? <Repeat size={13} className="b-repeat" /> : null}
               {selected.title}
             </h3>
-            <button type="button" className="link" onClick={startNew}>Golește</button>
+            <button type="button" className="link" onClick={startNew}>Eveniment nou</button>
           </div>
           <p className="detail-when">
             {longDay(datePart(selected.start))} · {range(selected.start, selected.end)}
@@ -82,6 +178,12 @@ export function ManualPanel({ selected, busy, onSubmit, onClear }: Props) {
             <code>{selected.id}</code>
             {selected.series_id ? " · serie săptămânală" : ""}
           </p>
+          {selectedClashes.length ? (
+            <p className="detail-clash">
+              Se suprapune deja cu {selectedClashes.map((other) => `${other.title} (${range(other.start, other.end)})`).join(", ")}. Mută-l
+              sau șterge-l pe unul dintre ele.
+            </p>
+          ) : null}
           {selected.description ? (
             <blockquote className="detail-desc">
               <span className="desc-label">Descriere, așa cum o citește asistentul</span>
@@ -91,12 +193,12 @@ export function ManualPanel({ selected, busy, onSubmit, onClear }: Props) {
         </article>
       ) : (
         <p className="empty">
-          Alege un eveniment pe grilă ca să-l vezi și să-l muți sau să-l ștergi. Fără selecție, formularul creează un eveniment
-          nou. Operația trece prin aceeași poartă ca asistentul.
+          Completează formularul sau dă clic pe un loc liber din grilă ca să adaugi un eveniment. Alege un eveniment existent ca
+          să-l muți sau să-l ștergi. Operația trece prin aceeași poartă ca asistentul.
         </p>
       )}
 
-      <form className="op-form" onSubmit={submit}>
+      <form className="op-form" onSubmit={(event) => void submit(event)} noValidate>
         <div className="segmented" role="radiogroup" aria-label="Operație">
           {[
             ["create", "Creare"],
@@ -109,7 +211,10 @@ export function ManualPanel({ selected, busy, onSubmit, onClear }: Props) {
               role="radio"
               aria-checked={op === value}
               className={op === value ? "on" : ""}
-              onClick={() => setOp(value)}
+              onClick={() => {
+                setOp(value);
+                setProblem("");
+              }}
             >
               {label}
             </button>
@@ -119,7 +224,12 @@ export function ManualPanel({ selected, busy, onSubmit, onClear }: Props) {
         {op !== "delete" ? (
           <label className="field">
             <span>Titlu</span>
-            <input value={title} onChange={(event) => setTitle(event.target.value)} required={op === "create"} />
+            <input
+              ref={titleRef}
+              value={title}
+              placeholder={op === "create" ? "De exemplu: Cafea cu Ana" : ""}
+              onChange={(event) => setTitle(event.target.value)}
+            />
           </label>
         ) : null}
 
@@ -127,7 +237,7 @@ export function ManualPanel({ selected, busy, onSubmit, onClear }: Props) {
           <div className="row">
             <label className="field">
               <span>Id eveniment</span>
-              <input className="mono" value={eventId} onChange={(event) => setEventId(event.target.value)} required />
+              <input className="mono" value={eventId} placeholder="alege pe grilă" onChange={(event) => setEventId(event.target.value)} />
             </label>
             <label className="field">
               <span>Aria</span>
@@ -140,16 +250,22 @@ export function ManualPanel({ selected, busy, onSubmit, onClear }: Props) {
         ) : null}
 
         {needsTime ? (
-          <div className="row times">
+          <>
             <label className="field">
-              <span>Început</span>
-              <input type="datetime-local" value={start} onChange={(event) => setStart(event.target.value)} required />
+              <span>Ziua</span>
+              <input type="date" value={day} onChange={(event) => setDay(event.target.value)} />
             </label>
-            <label className="field">
-              <span>Sfârșit</span>
-              <input type="datetime-local" value={end} onChange={(event) => setEnd(event.target.value)} required />
-            </label>
-          </div>
+            <div className="row">
+              <label className="field">
+                <span>De la</span>
+                <input type="time" step={300} value={from} onChange={(event) => changeFrom(event.target.value)} />
+              </label>
+              <label className="field">
+                <span>Până la</span>
+                <input type="time" step={300} value={to} onChange={(event) => setTo(event.target.value)} />
+              </label>
+            </div>
+          </>
         ) : null}
 
         {needsTarget && scope === "single" && occurrence ? (
@@ -159,12 +275,18 @@ export function ManualPanel({ selected, busy, onSubmit, onClear }: Props) {
           </label>
         ) : null}
 
-        <button type="submit" className="btn primary wide" disabled={busy || unchanged}>
-          Trimite la poartă
-        </button>
-        {unchanged ? (
-          <p className="form-hint">Intervalul și titlul sunt cele de acum. Schimbă ora sau titlul ca să muți evenimentul.</p>
-        ) : null}
+        <div className="submit-bar">
+          {problem ? (
+            <p className="form-error" role="alert">{problem}</p>
+          ) : notice ? (
+            <p className={`form-notice ${notice.tone}`} role="status">{notice.text}</p>
+          ) : unchanged ? (
+            <p className="form-hint">Intervalul și titlul sunt cele de acum. Schimbă ora sau titlul ca să muți evenimentul.</p>
+          ) : null}
+          <button type="submit" className="btn primary wide" disabled={busy || unchanged}>
+            {op === "create" ? "Adaugă prin poartă" : op === "update" ? "Mută prin poartă" : "Șterge prin poartă"}
+          </button>
+        </div>
       </form>
     </div>
   );

@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from app.domain import ConflictView, Effect, OverlapHit, Operation, SubmitResult, TargetView
+from app.domain import ConflictView, Effect, OverlapHit, Operation, Scope, SubmitResult, TargetView
 from app.journal.store import Journal
 from app.plugin.effect import build_effect, unchanged_updates
 
@@ -44,6 +44,10 @@ class ConflictGate:
         self.mode = "proposed"
         self._lock = threading.Lock()
         self._waiters: dict[int, threading.Event] = {}
+        # Ce s-a șters la o înlocuire, pentru mesajul către asistentul care așteaptă.
+        self._replaced_names: dict[int, str] = {}
+        # Ce ar șterge înlocuirea, pe cerere în așteptare (pagina întreabă în fiecare secundă).
+        self._replace_preview: dict[int, list[OverlapHit]] = {}
 
     def set_mode(self, mode: str) -> None:
         if mode not in ("proposed", "reference"):
@@ -96,12 +100,19 @@ class ConflictGate:
             request_id=request_id, ops=ops, effect=effect, max_attempts=self.max_suggestions
         )
         conflict = self.journal.get_conflict(conflict_id)
+        _, _, removed = self.replacement_plan(ops)
+        consequence = (
+            f" Dacă utilizatorul păstrează ora cerută, se vor șterge: {_hit_list(removed, self.zone)}; "
+            "pagina îi arată asta și îl întreabă dacă e sigur, lângă sugestia ta."
+            if removed
+            else ""
+        )
         return SubmitResult(
             status="conflict",
             effect=effect,
             message=(
-                f"Suprapunere cu {names}. Nimic nu s-a scris. Propune o alternativă care evită suprapunerea, "
-                f"cu suggest_alternative(conflict_id={conflict_id}); ai {self.max_suggestions} încercări."
+                f"Suprapunere cu {names}. Nimic nu s-a scris.{consequence} Propune o alternativă care evită "
+                f"suprapunerea, cu suggest_alternative(conflict_id={conflict_id}); ai {self.max_suggestions} încercări."
             ),
             mode=mode,
             request_id=request_id,
@@ -185,6 +196,17 @@ class ConflictGate:
             return result.model_copy(
                 update={"message": "Utilizatorul a acceptat sugestia; modificarea este în calendar.", "conflict": _conflict_view(conflict)}
             )
+        if result.status == "replaced":
+            return result.model_copy(
+                update={
+                    "message": (
+                        "Utilizatorul și-a schimbat planurile: a păstrat ora cerută inițial, iar evenimentele cu care "
+                        f"se suprapunea au fost șterse ({self._replaced_names.pop(pending_id, '')}). Cererea originală "
+                        "este în calendar; sugestia ta nu s-a folosit. Nu mai propune nimic."
+                    ),
+                    "conflict": _conflict_view(conflict),
+                }
+            )
         if result.status == "expired":
             return result.model_copy(
                 update={"message": "Utilizatorul nu a răspuns la timp. Cererea se oprește; calendarul rămâne neschimbat.", "conflict": _conflict_view(conflict)}
@@ -226,6 +248,101 @@ class ConflictGate:
 
     def reject(self, pending_id: int) -> SubmitResult:
         return self._resolve(pending_id, accept=False)
+
+    def replacement_plan(self, ops: list[Operation]) -> tuple[Effect, list[Operation], list[OverlapHit]]:
+        """Ce ar însemna să păstrezi cererea așa cum e: evenimentele lovite se șterg.
+
+        Întoarce efectul cererii, ștergerile care fac loc și evenimentele șterse.
+        O apariție dintr-o serie se șterge singură, nu toată seria. Suprapunerile
+        dintre operațiile aceluiași grup nu se pot rezolva prin ștergere și se sar.
+        """
+        effect = build_effect(self.port, ops, self.zone, self.travel_enabled)
+        own = {op.event_id for op in ops if op.event_id}
+        deletes: list[Operation] = []
+        removed: list[OverlapHit] = []
+        seen: set[tuple[str, str]] = set()
+        for hit in effect.overlaps:
+            if hit.event_id.startswith("proposed:") or hit.event_id in own or (hit.series_id and hit.series_id in own):
+                continue
+            try:
+                event = self.port.get_event(hit.event_id)
+            except KeyError:
+                continue
+            if event.recurrence == "weekly":
+                key = (hit.event_id, hit.start.isoformat())
+                delete = Operation(op="delete", event_id=hit.event_id, scope=Scope.single, occurrence_start=hit.start)
+            else:
+                key = (hit.event_id, "")
+                delete = Operation(op="delete", event_id=hit.event_id)
+            if key in seen:
+                continue
+            seen.add(key)
+            deletes.append(delete)
+            removed.append(hit)
+        return effect, deletes, removed
+
+    def replace_preview(self, row: dict) -> list[dict] | None:
+        """Pentru pagină: evenimentele care s-ar șterge dacă omul păstrează ora cerută."""
+        if row["mode"] != "proposed":
+            return None
+        pending_id = row["id"]
+        if pending_id not in self._replace_preview:
+            try:
+                _, _, removed = self.replacement_plan(self._replace_source(row["request_id"], pending_id))
+            except Exception:  # o previzualizare nu are voie să strice lista de așteptare
+                removed = []
+            self._replace_preview[pending_id] = removed
+        return [hit.model_dump(mode="json") for hit in self._replace_preview[pending_id]]
+
+    def replace(self, pending_id: int) -> SubmitResult:
+        """Omul își schimbă planurile: cererea originală rămâne la ora ei, iar ce se suprapune se șterge."""
+        with self._lock:
+            current = self.journal.get_pending(pending_id)
+            if current is None or current["status"] != "pending":
+                raise LookupError("cererea nu mai asteapta")
+            request_id = current["request_id"]
+            mode = current["mode"]
+            ops = self._replace_source(request_id, pending_id)
+            effect, deletes, removed = self.replacement_plan(ops)
+            if not deletes:
+                raise LookupError("Nu e niciun eveniment de șters pentru această cerere.")
+            if not self.journal.set_status(pending_id, "confirmed"):
+                raise LookupError("cererea nu mai asteapta")
+            waiter = self._waiters.get(pending_id)
+        names = _hit_list(removed, self.zone)
+        self.journal.add(
+            kind="confirmat",
+            mode=mode,
+            request_id=request_id,
+            summary=f"Păstrează ora cerută: {_summary_with_time(ops, self.zone)} · șterge {names}",
+        )
+        try:
+            self._apply([*ops, *deletes], request_id)
+        except Exception:
+            self.journal.force_status(pending_id, "pending")
+            raise
+        self.journal.add(
+            kind="executat",
+            mode=mode,
+            request_id=request_id,
+            summary=f"{_summary(ops)}; șters {names}",
+        )
+        conflict = self.journal.conflict_for_request(request_id)
+        if conflict is not None and conflict["status"] == "open":
+            self.journal.update_conflict(conflict["id"], status="resolved")
+        self._replaced_names[pending_id] = names
+        self._replace_preview.pop(pending_id, None)
+        self.journal.force_status(pending_id, "replaced")
+        if waiter:
+            waiter.set()
+        return SubmitResult(
+            status="replaced",
+            pending_id=pending_id,
+            effect=effect,
+            message=f"Executat; s-au șters {names}.",
+            mode=mode,
+            request_id=request_id,
+        )
 
     def undo(self) -> str:
         popped = self.journal.pop_undo()
@@ -299,6 +416,13 @@ class ConflictGate:
             request_id=request_id,
         )
 
+    def _replace_source(self, request_id: str, pending_id: int) -> list[Operation]:
+        """Cererea pe care o păstrează înlocuirea: originalul unei bucle de sugestii, altfel grupul în așteptare."""
+        conflict = self.journal.conflict_for_request(request_id)
+        if conflict is not None and conflict["status"] == "open":
+            return [Operation.model_validate(item) for item in conflict["original_ops"]]
+        return self.journal.load_ops(pending_id)[0]
+
     def _has_pending(self, request_id: str) -> bool:
         return any(row["request_id"] == request_id for row in self.journal.list_pending())
 
@@ -320,7 +444,7 @@ class ConflictGate:
             with self._lock:
                 current = self.journal.get_pending(pending_id)
                 status = current["status"] if current else "expired"
-                if status in ("executed", "rejected", "expired"):
+                if status in ("executed", "rejected", "expired", "replaced"):
                     self._waiters.pop(pending_id, None)
                     return SubmitResult(
                         status=status,
@@ -358,7 +482,8 @@ class ConflictGate:
                 raise LookupError("cererea nu mai asteapta")
             ops, effect, mode, request_id = self.journal.load_ops(pending_id)
             waiter = self._waiters.get(pending_id)
-        conflict = self.journal.conflict_for_request(request_id)
+        self._replace_preview.pop(pending_id, None)
+        conflict =self.journal.conflict_for_request(request_id)
         if conflict is not None and conflict["status"] != "open":
             conflict = None
         if not accept:
@@ -543,6 +668,15 @@ def _summary_with_time(ops: list[Operation], zone: ZoneInfo) -> str:
             label += f" {span}"
         parts.append(label)
     return "; ".join(parts)
+
+
+def _hit_list(hits: list[OverlapHit], zone: ZoneInfo) -> str:
+    """„Sport 09.12 18:00–19:00, Intalnire parteneri 09.12 19:00–20:00”."""
+    parts = []
+    for hit in hits:
+        start = hit.start.astimezone(zone)
+        parts.append(f"{hit.title} {start:%d.%m %H:%M}–{hit.end.astimezone(zone):%H:%M}")
+    return ", ".join(parts)
 
 
 def _conflict_message(effect: Effect) -> str:

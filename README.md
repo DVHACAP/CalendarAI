@@ -23,6 +23,8 @@ Este modul implicit.
 
 - Interval liber: grupul se execută imediat. Jurnalul primește `propus`, apoi `executat automat`.
 - Suprapunere: nu se scrie nimic. Pagina arată operațiile, intervalul vechi și cel nou, și evenimentele lovite. Mesajul este `Suprapunere cu: ...`.
+- La suprapunere, pagina arată cu ce se lovește cererea și oferă întâi „Fixează la ora cerută”: după „Ești sigur?”, cererea se execută împreună cu ștergerea evenimentelor lovite (dintr-o serie, doar apariția din ziua aceea), ca un singur grup care se poate anula. Altfel rămâne sugestia: a asistentului, sau, la o cerere manuală, cea mai apropiată oră liberă din aceeași zi, plus „Păstrează ambele”.
+- Evenimentele care se suprapun deja în calendar, fără nicio cerere, apar hașurate pe grilă, iar sub grilă sunt listate perechile.
 - Ștergerea nu ocupă un interval, deci trece automat și poate fi anulată.
 - Un grup mixt, de exemplu o ștergere împreună cu o mutare care se suprapune, așteaptă în întregime. Nimic din grup nu ajunge în calendar înainte de decizie.
 

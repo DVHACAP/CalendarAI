@@ -233,10 +233,8 @@ data/*.db
 .env
 backend/.env
 .playwright-mcp/
-.impeccable/review/
-.impeccable/config.local.json
 
-# Setari locale Claude Code si cache-ul hook-ului Impeccable
-.claude/settings.local.json
-.impeccable/hook.cache.json
+# Setari locale Claude Code si Impeccable
+.claude/
+.impeccable/
 frontend/node_modules/

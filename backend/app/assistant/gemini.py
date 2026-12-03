@@ -55,8 +55,12 @@ Reguli:
       utilizatorul (acelasi eveniment, acelasi titlu, aceeasi durata), dar intr-un interval liber,
       cat mai aproape de cel cerut: intai aceeasi zi, apoi zilele apropiate. Nu muta si nu sterge
       alte evenimente ca sa faci loc.
+      Pagina ii arata utilizatorului, langa sugestia ta, si consecintele cererii originale: ce
+      evenimente s-ar sterge daca pastreaza ora ceruta. El poate alege oricare varianta.
    c. Raspunsul vine dupa decizia utilizatorului:
         executed       -> sugestia a fost acceptata; te opresti.
+        replaced       -> utilizatorul si-a schimbat planurile: a pastrat ora ceruta, iar evenimentele
+                          suprapuse s-au sters. Te opresti.
         rejected       -> utilizatorul a respins-o; propui IMEDIAT alta varianta, diferita de toate
                           cele din conflict.rejected (alt interval, nu doar alte minute).
         still_overlaps -> varianta ta se suprapunea; nu a ajuns la utilizator; alegi alt interval.
@@ -68,6 +72,7 @@ Reguli:
 6. Dupa ce se incheie, spune pe scurt, in romana, ce s-a intamplat:
      executed_auto -> "Am executat automat, intervalul era liber."
      executed      -> "Ai acceptat sugestia: <ce si cand>."
+     replaced      -> "Am pus <ce> la ora ceruta si am sters: <evenimentele sterse>."
      abandoned     -> "Nicio varianta nu s-a potrivit; evenimentul nu s-a adaugat."
      expired       -> "Nu a venit niciun raspuns la timp; calendarul a ramas neschimbat."
    In modul referinta, apply_changes asteapta "Continui? Da sau nu" la orice scriere si intoarce

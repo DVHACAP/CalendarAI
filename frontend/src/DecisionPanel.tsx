@@ -1,16 +1,79 @@
-import { useEffect, useState } from "react";
-import type { Overlap, Pending, Suggestion, Target } from "./api";
+import { useEffect, useState, type ReactNode } from "react";
+import { api, type Overlap, type Pending, type Suggestion, type Target } from "./api";
 import { ArrowRight, Check, Cross } from "./icons";
-import { datePart, longDay, range } from "./time";
+import { addDays, datePart, longDay, minutes, OFFSET, range } from "./time";
 
 type Props = {
   pending: Pending;
   queued: number;
   busy: boolean;
+  /** Omul a apăsat „Păstrează ora cerută” și i se cere confirmarea. */
+  armed: boolean;
+  onArm: (armed: boolean) => void;
   onConfirm: () => void;
   onReject: () => void;
+  onReplace: () => void;
+  /** Renunță la cererea în așteptare și trimite-o din nou la ora liberă găsită. */
+  onMoveTo: (operation: Record<string, string>) => void;
   onAbandon: (conflictId: number) => void;
 };
+
+type FreeSlot = { start: string; end: string; operation: Record<string, string> };
+
+const DAY_FROM = 7 * 60;
+const DAY_TO = 22 * 60;
+
+function hhmm(total: number): string {
+  return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
+}
+
+/**
+ * Pentru o cerere manuală care se suprapune: cel mai apropiat interval liber din
+ * aceeași zi, cu aceeași durată. Doar pentru un singur eveniment, nu o serie.
+ */
+function useFreeSlot(pending: Pending, enabled: boolean): FreeSlot | null {
+  const [slot, setSlot] = useState<FreeSlot | null>(null);
+  useEffect(() => {
+    setSlot(null);
+    const targets = pending.effect.targets;
+    const target = targets.length === 1 ? targets[0] : null;
+    if (!enabled || !target || target.scope === "series" || !target.new_start || !target.new_end) return;
+    if (target.op !== "create" && target.op !== "update") return;
+    const day = datePart(target.new_start);
+    const wanted = minutes(target.new_start);
+    const duration = minutes(target.new_end) - wanted;
+    if (datePart(target.new_end) !== day || duration <= 0) return;
+    let stop = false;
+    api
+      .events(`${day}T00:00:00${OFFSET}`, `${addDays(day, 1)}T00:00:00${OFFSET}`)
+      .then((events) => {
+        if (stop) return;
+        const self = events.find((event) => target.event_id && event.id === target.event_id && (!event.series_id || event.start === target.old_start))
+          ?? events.find((event) => target.event_id && event.series_id === target.event_id && event.start === target.old_start);
+        const edge = (iso: string) => (datePart(iso) < day ? 0 : datePart(iso) > day ? 24 * 60 : minutes(iso));
+        const busy = events.filter((event) => event !== self).map((event) => [edge(event.start), edge(event.end)] as const);
+        const free = (start: number) => busy.every(([a, b]) => !(start < b && a < start + duration));
+        for (let step = 15; step <= 24 * 60; step += 15) {
+          for (const start of [wanted + step, wanted - step]) {
+            if (start < DAY_FROM || start + duration > DAY_TO || !free(start)) continue;
+            const iso = (value: number) => `${day}T${hhmm(value)}:00${OFFSET}`;
+            const operation: Record<string, string> =
+              target.op === "create"
+                ? { op: "create", title: target.title, start: iso(start), end: iso(start + duration) }
+                : { op: "update", event_id: target.event_id ?? "", scope: "single", start: iso(start), end: iso(start + duration) };
+            if (target.op === "update" && self?.series_id && target.old_start) operation.occurrence_start = target.old_start;
+            setSlot({ start: iso(start), end: iso(start + duration), operation });
+            return;
+          }
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      stop = true;
+    };
+  }, [pending.id, enabled]); // eslint-disable-line react-hooks/exhaustive-deps
+  return slot;
+}
 
 const VERB: Record<string, string> = { create: "Creează", update: "Mută", delete: "Șterge" };
 const NOUN: Record<string, string> = { create: "creare", update: "mutare", delete: "ștergere" };
@@ -121,18 +184,75 @@ function Expiry({ pending }: { pending: Pending }) {
   );
 }
 
-function SuggestionBody({ suggestion, pending }: { suggestion: Suggestion; pending: Pending }) {
+type ConsequenceProps = {
+  removed: Overlap[];
+  targets: Target[];
+  busy: boolean;
+  armed: boolean;
+  onArm: (armed: boolean) => void;
+  onReplace: () => void;
+};
+
+/** Ce se pierde dacă omul își păstrează cererea la ora ei: evenimentele lovite se șterg. */
+function Consequences({ removed, targets, busy, armed, onArm, onReplace }: ConsequenceProps) {
+  const kept = targets.map((target) => target.title).filter((t, i, a) => t && a.indexOf(t) === i).join(", ");
+  const count = removed.length;
+  return (
+    <div className={armed ? "consequence armed" : "consequence"}>
+      <h3>Se suprapune cu</h3>
+      <ul>
+        {removed.map((hit) => (
+          <li key={`${hit.event_id}|${hit.start}`}>
+            <span className="hit-title">{hit.title}</span>
+            <span className="hit-when">
+              {when(hit.start, hit.end)}
+              {hit.series_id ? " · doar această apariție" : ""}
+            </span>
+          </li>
+        ))}
+      </ul>
+      <p className="consequence-note">
+        Dacă fixezi evenimentul la ora cerută, {count === 1 ? "acesta se șterge" : `toate ${count} se șterg`}.
+      </p>
+      {armed ? (
+        <div className="sure" role="alertdialog" aria-labelledby="sure-q">
+          <p id="sure-q">
+            <strong>Ești sigur?</strong> {count === 1 ? "Evenimentul de mai sus se șterge" : `Cele ${count} evenimente de mai sus se șterg`}
+            {kept ? `, iar ${kept} rămâne la ora cerută` : ""}. Poți reveni din Jurnal, cu Anulează.
+          </p>
+          <div className="sure-actions">
+            <button type="button" className="btn danger" disabled={busy} onClick={onReplace}>
+              Da, fixează și șterge
+            </button>
+            <button type="button" className="btn" disabled={busy} onClick={() => onArm(false)}>
+              Nu, înapoi
+            </button>
+          </div>
+        </div>
+      ) : (
+        <button type="button" className="btn replace" disabled={busy} onClick={() => onArm(true)}>
+          Fixează la ora cerută și {count === 1 ? "șterge-l" : `șterge-le pe cele ${count}`}…
+        </button>
+      )}
+    </div>
+  );
+}
+
+function SuggestionBody({ suggestion, pending, consequences }: { suggestion: Suggestion; pending: Pending; consequences: ReactNode }) {
   return (
     <>
       <div className="asked">
         <h3>Ai cerut</h3>
-        <p className="asked-line">{requested(suggestion.original_targets)}</p>
-        <p className="asked-hits">
-          se suprapunea cu {unique(suggestion.original_overlaps).map((hit) => hit.title).filter((t, i, a) => a.indexOf(t) === i).join(", ")}
-        </p>
+        <p className={consequences ? "asked-line live" : "asked-line"}>{requested(suggestion.original_targets)}</p>
+        {consequences ? null : (
+          <p className="asked-hits">
+            se suprapunea cu {unique(suggestion.original_overlaps).map((hit) => hit.title).filter((t, i, a) => a.indexOf(t) === i).join(", ")}
+          </p>
+        )}
       </div>
+      {consequences}
       <div className="proposal">
-        <h3>Asistentul propune</h3>
+        <h3>{consequences ? "Altfel, asistentul propune altă oră" : "Asistentul propune"}</h3>
         <ul className="targets">
           {pending.effect.targets.map((target, index) => <TargetRow key={index} target={target} />)}
         </ul>
@@ -157,12 +277,32 @@ function SuggestionBody({ suggestion, pending }: { suggestion: Suggestion; pendi
   );
 }
 
-export function DecisionPanel({ pending, queued, busy, onConfirm, onReject, onAbandon }: Props) {
+export function DecisionPanel({ pending, queued, busy, armed, onArm, onConfirm, onReject, onReplace, onMoveTo, onAbandon }: Props) {
   const reference = pending.mode === "reference";
   const suggestion = !reference ? pending.suggestion : null;
   const hits = unique(pending.effect.overlaps);
+  const removed = !reference && pending.replace?.length ? pending.replace : null;
+  const freeSlot = useFreeSlot(pending, !reference && !suggestion);
+  const consequences = removed ? (
+    <Consequences
+      removed={removed}
+      targets={suggestion ? suggestion.original_targets : pending.effect.targets}
+      busy={busy}
+      armed={armed}
+      onArm={onArm}
+      onReplace={onReplace}
+    />
+  ) : null;
 
-  const title = reference ? "Continui?" : suggestion ? "Sugestia asistentului" : "Suprapunere. Confirmi?";
+  const title = reference
+    ? "Continui?"
+    : suggestion
+      ? removed
+        ? "Se suprapune. Ce alegi?"
+        : "Sugestia asistentului"
+      : removed
+        ? "Suprapunere. Ce alegi?"
+        : "Suprapunere. Confirmi?";
 
   return (
     <section
@@ -184,30 +324,50 @@ export function DecisionPanel({ pending, queued, busy, onConfirm, onReject, onAb
       {reference ? (
         <p className="decision-lead">Da sau nu.</p>
       ) : suggestion ? (
-        <SuggestionBody suggestion={suggestion} pending={pending} />
+        <SuggestionBody suggestion={suggestion} pending={pending} consequences={consequences} />
       ) : (
         <>
           <ul className="targets">
             {pending.effect.targets.map((target, index) => <TargetRow key={index} target={target} />)}
           </ul>
-          <HitList hits={hits} title="Se suprapune cu" />
+          {consequences ?? <HitList hits={hits} title="Se suprapune cu" />}
+          {freeSlot ? (
+            <div className="proposal free-slot">
+              <h3>Altfel, cea mai apropiată oră liberă</h3>
+              <div className="span-line">
+                <span className="new">{when(freeSlot.start, freeSlot.end)}</span>
+              </div>
+              <button type="button" className="btn primary wide" disabled={busy || armed} onClick={() => onMoveTo(freeSlot.operation)}>
+                Pune-l la {range(freeSlot.start, freeSlot.end)}
+              </button>
+            </div>
+          ) : null}
+          {consequences ? <h3 className="or-heading">{freeSlot ? "Sau" : "Altfel"}</h3> : null}
         </>
       )}
 
       <div className="decision-actions">
-        <button type="button" className="btn primary" disabled={busy} onClick={onConfirm}>
+        <button type="button" className={removed && !suggestion ? "btn" : "btn primary"} disabled={busy || armed} onClick={onConfirm}>
           <Check size={15} />
-          {reference ? "Da" : suggestion ? "Acceptă sugestia" : "Confirmă suprapunerea"}
+          {reference ? "Da" : suggestion ? "Acceptă sugestia" : removed ? "Păstrează ambele" : "Confirmă suprapunerea"}
         </button>
-        <button type="button" className="btn" disabled={busy} onClick={onReject}>
+        <button type="button" className="btn" disabled={busy || armed} onClick={onReject}>
           <Cross size={15} />
-          {reference ? "Nu" : suggestion ? (suggestion.attempts_left > 0 ? "Respinge, cere alta" : "Respinge") : "Respinge"}
+          {reference
+            ? "Nu"
+            : suggestion
+              ? suggestion.attempts_left > 0
+                ? "Altă oră"
+                : "Respinge"
+              : removed
+                ? "Renunță"
+                : "Respinge"}
         </button>
       </div>
       {suggestion ? (
         <p className="decision-foot">
           {suggestion.attempts_left > 0
-            ? `La respingere, asistentul mai poate încerca de ${suggestion.attempts_left} ${suggestion.attempts_left === 1 ? "dată" : "ori"}.`
+            ? `La „Altă oră”, asistentul mai poate încerca de ${suggestion.attempts_left} ${suggestion.attempts_left === 1 ? "dată" : "ori"}.`
             : "Este ultima încercare: la respingere, evenimentul nu se adaugă."}{" "}
           <button type="button" className="link" disabled={busy} onClick={() => onAbandon(suggestion.conflict_id)}>
             Renunță la cerere

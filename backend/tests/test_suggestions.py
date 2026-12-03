@@ -171,3 +171,73 @@ def test_silence_expires_the_whole_conflict(gate):
     assert result.status == "expired"
     assert gate.journal.get_conflict(conflict.conflict_id)["status"] == "expired"
     assert "Inot" not in _titles_on_wednesday(gate)
+
+
+def _next_wednesday_titles(gate) -> list[str]:
+    events = gate.port.list_events(_dt("2026-12-16T00:00:00+02:00"), _dt("2026-12-17T00:00:00+02:00"))
+    return [event.title for event in events]
+
+
+def test_conflict_tells_the_assistant_what_would_be_deleted(gate):
+    result = gate.submit_agent(_swim("18:30", "19:30"), wait=False)
+    assert "se vor șterge: Sport 09.12 18:00–19:00, Intalnire parteneri 09.12 19:00–20:00" in result.message
+
+
+def test_pending_suggestion_previews_the_replacement(gate):
+    conflict = gate.submit_agent(_swim("18:30", "19:30"), wait=False).conflict
+    gate.suggest(conflict.conflict_id, _swim("20:00", "21:00"), wait=False)
+    row = gate.journal.list_pending()[0]
+    preview = gate.replace_preview(row)
+    assert [hit["event_id"] for hit in preview] == ["sport@demo", "parteneri@demo"]
+
+
+def test_human_keeps_the_requested_time_and_overlaps_are_deleted(gate):
+    conflict = gate.submit_agent(_swim("18:30", "19:30"), wait=False).conflict
+    out = {}
+
+    def run():
+        out["result"] = gate.suggest(conflict.conflict_id, _swim("20:00", "21:00"), wait=True)
+
+    worker = threading.Thread(target=run)
+    worker.start()
+    for _ in range(100):
+        rows = gate.journal.list_pending()
+        if rows:
+            break
+        time.sleep(0.02)
+    replaced = gate.replace(rows[0]["id"])
+    worker.join(timeout=5)
+    assert replaced.status == "replaced"
+    titles = _titles_on_wednesday(gate)
+    assert "Inot" in titles
+    assert "Sport" not in titles and "Intalnire parteneri" not in titles
+    # Doar apariția de miercuri 9 se șterge; seria continuă.
+    assert "Sport" in _next_wednesday_titles(gate)
+    events = gate.port.list_events(_dt("2026-12-09T00:00:00+02:00"), _dt("2026-12-10T00:00:00+02:00"))
+    swim = next(event for event in events if event.title == "Inot")
+    assert swim.start == _dt("2026-12-09T18:30:00+02:00")
+    result = out["result"]
+    assert result.status == "replaced"
+    assert "Sport" in result.message and "Nu mai propune" in result.message
+    assert gate.journal.get_conflict(conflict.conflict_id)["status"] == "resolved"
+    gate.undo()
+    titles = _titles_on_wednesday(gate)
+    assert "Inot" not in titles and "Sport" in titles and "Intalnire parteneri" in titles
+
+
+def test_manual_overlap_can_be_replaced(gate):
+    result = gate.submit(_swim("18:10", "18:50"), wait=False)
+    assert result.status == "pending"
+    row = gate.journal.list_pending()[0]
+    assert [hit["event_id"] for hit in gate.replace_preview(row)] == ["sport@demo"]
+    gate.replace(result.pending_id)
+    titles = _titles_on_wednesday(gate)
+    assert "Inot" in titles and "Sport" not in titles
+    with pytest.raises(LookupError):
+        gate.replace(result.pending_id)
+
+
+def test_reference_mode_has_no_replacement(gate):
+    gate.set_mode("reference")
+    gate.submit(_swim("18:10", "18:50"), wait=False)
+    assert gate.replace_preview(gate.journal.list_pending()[0]) is None

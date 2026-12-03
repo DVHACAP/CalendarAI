@@ -33,6 +33,7 @@ const STATUS: Record<string, { label: string; tone: string }> = {
 
 const SUGGESTION_STATUS: Record<string, { label: string; tone: string }> = {
   executed: { label: "acceptată", tone: "go" },
+  replaced: { label: "ai păstrat ora cerută", tone: "muted" },
   rejected: { label: "respinsă", tone: "stop" },
   still_overlaps: { label: "se suprapune, nu a ajuns la tine", tone: "stop" },
   abandoned: { label: "renunțat", tone: "muted" },

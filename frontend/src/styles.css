@@ -282,6 +282,7 @@ code, .mono { font-family: var(--mono); font-size: 0.86em; }
 }
 .day-col:last-child { border-right: 1px solid var(--rule); }
 .day-col.weekend { background-color: #f8f9fb; }
+.day-col.pickable { cursor: cell; }
 
 .block {
   position: absolute;
@@ -326,6 +327,14 @@ code, .mono { font-family: var(--mono); font-size: 0.86em; }
   box-shadow: 0 2px 8px -2px rgb(192 40 31 / 0.28);
 }
 .event.hit .b-flag { color: var(--stop-ink); }
+/* Suprapunere care există deja în calendar, fără nicio cerere în curs. */
+.event.clash {
+  border-color: var(--wait);
+  border-left-width: 3px;
+  background: repeating-linear-gradient(135deg, var(--wait-tint) 0 4px, #fff8ea 4px 8px);
+}
+.event.clash:hover { border-color: var(--wait); background: var(--wait-tint); }
+.event.clash .b-flag { color: var(--wait-ink); }
 .event.moving { border: 1.5px dashed #9aa5b5; background: rgb(255 255 255 / 0.6); color: var(--ink-3); }
 .event.moving .b-time, .event.moving .b-repeat { color: var(--ink-3); }
 .event.deleting { border: 1.5px dashed var(--stop); background: #fff; }
@@ -358,6 +367,9 @@ code, .mono { font-family: var(--mono); font-size: 0.86em; }
 }
 
 .grid-note { margin: 6px 0 0 var(--gutter); color: var(--stop-ink); font-size: 12px; }
+.clash-note { color: var(--wait-ink); line-height: 1.5; }
+.clash-note .link { font-size: 12px; color: var(--wait-ink); text-decoration-color: currentColor; }
+.clash-key { border: 1.5px solid var(--wait); border-left-width: 3px; background: var(--wait-tint); margin-left: 8px; }
 
 .skeleton {
   height: calc(16 * var(--hour));
@@ -547,6 +559,49 @@ code, .mono { font-family: var(--mono); font-size: 0.86em; }
 .decision-foot { margin: 8px 0 0; color: var(--ink-3); font-size: 12px; line-height: 1.45; }
 .decision-foot .link { font-size: 12px; }
 
+.asked-line.live { color: var(--ink); font-weight: 600; text-decoration: none; }
+
+/* Consecințele cererii originale: ce se șterge dacă omul își păstrează ora. */
+.consequence {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid #f4c9c5;
+  border-radius: 8px;
+  background: #fff;
+}
+.consequence.armed { border-color: var(--stop); box-shadow: 0 0 0 1px var(--stop); }
+.consequence h3 { margin: 0 0 4px; color: var(--stop-ink); font-size: 12.5px; font-weight: 700; }
+.consequence ul { list-style: none; margin: 0; padding: 0; }
+.consequence li {
+  display: grid;
+  grid-template-columns: 8px minmax(0, 1fr);
+  gap: 0 8px;
+  padding: 5px 0;
+}
+.consequence li + li { border-top: 1px solid #f7dedb; }
+.consequence li::before {
+  content: "";
+  grid-row: 1 / span 2;
+  align-self: center;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  border: 1.5px dashed var(--stop);
+}
+.consequence.armed .hit-title { text-decoration: line-through; text-decoration-color: var(--stop); }
+.consequence-note { margin: 6px 0 0; color: var(--ink-2); font-size: 12.5px; }
+.btn.replace { width: 100%; margin-top: 8px; border-color: #e9a9a3; color: var(--stop-ink); }
+.btn.replace:hover:not(:disabled) { background: var(--stop-tint); }
+.sure { margin-top: 8px; padding-top: 8px; border-top: 1px solid #f7dedb; }
+.sure p { margin: 0; color: var(--ink-2); font-size: 12.5px; line-height: 1.45; }
+.sure strong { color: var(--stop-ink); }
+.sure-actions { display: flex; gap: 8px; margin-top: 8px; }
+.sure-actions .btn { flex: 1; height: 34px; }
+.btn.danger:hover:not(:disabled) { background: #fadad7; }
+.free-slot .btn { margin-top: 8px; }
+.or-heading { margin: 10px 0 0; color: var(--ink-2); font-size: 12.5px; font-weight: 700; }
+.or-heading + .decision-actions { margin-top: 6px; }
+
 .decision-actions { display: flex; gap: 8px; margin-top: 14px; }
 .decision-actions .btn { flex: 1; height: 36px; font-size: 13.5px; }
 
@@ -716,6 +771,7 @@ code, .mono { font-family: var(--mono); font-size: 0.86em; }
 .detail h3 { display: flex; align-items: center; gap: 5px; margin: 0; font-size: 15px; font-weight: 680; }
 .detail-when { margin: 0; color: var(--ink-2); font-size: 13px; }
 .detail-meta { margin: 0; color: var(--ink-3); font-size: 12px; }
+.detail-clash { margin: 6px 0 0; padding: 6px 9px; border-radius: 7px; background: var(--wait-tint); color: var(--wait-ink); font-size: 12.5px; line-height: 1.45; }
 .detail-desc {
   margin: 8px 0 0;
   padding: 8px 10px;
@@ -730,7 +786,23 @@ code, .mono { font-family: var(--mono); font-size: 0.86em; }
 
 .op-form { display: grid; gap: 10px; padding-top: 14px; border-top: 1px solid var(--rule); }
 .op-form .segmented { justify-self: start; }
-.form-hint { margin: -2px 0 0; color: var(--ink-3); font-size: 12px; line-height: 1.45; }
+.form-hint { margin: 0; color: var(--ink-3); font-size: 12px; line-height: 1.45; }
+.form-error { margin: 0; color: var(--stop-ink); font-size: 12.5px; font-weight: 600; line-height: 1.45; }
+.form-notice { margin: 0; padding: 6px 9px; border-radius: 7px; font-size: 12.5px; line-height: 1.45; }
+.form-notice.go { background: var(--go-tint); color: var(--go); }
+.form-notice.wait { background: var(--wait-tint); color: var(--wait-ink); }
+/* Butonul rămâne la vedere chiar dacă detaliile evenimentului lungesc panoul. */
+.submit-bar {
+  position: sticky;
+  bottom: 0;
+  display: grid;
+  gap: 8px;
+  margin: 0 -14px -14px;
+  padding: 10px 14px 14px;
+  background: linear-gradient(to bottom, rgb(255 255 255 / 0.85), #fff 12px);
+}
+.row { min-width: 0; }
+.field input { min-width: 0; }
 .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .row.times { grid-template-columns: 1fr; }
 .field { display: grid; gap: 4px; min-width: 0; }

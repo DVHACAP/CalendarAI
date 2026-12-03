@@ -48,6 +48,8 @@ function group(entries: JournalEntry[]): Group[] {
       map.set(entry.request_id, item);
     }
     if (entry.kind === "propus" || !item.summary) item.summary = entry.summary;
+    // O înlocuire: rezumatul execuției spune și ce s-a șters ca să facă loc.
+    if (entry.kind === "executat" && entry.summary.includes("; șters ")) item.summary = entry.summary;
     item.kinds.push(entry.kind);
   }
   return [...map.values()].reverse();
@@ -56,7 +58,7 @@ function group(entries: JournalEntry[]): Group[] {
 function describe(summary: string): string {
   return summary
     .split("; ")
-    .map((part) => part.replace(/^create /, "Creare: ").replace(/^update /, "Mutare: ").replace(/^delete /, "Ștergere: "))
+    .map((part) => part.replace(/^create /, "Creare: ").replace(/^update /, "Mutare: ").replace(/^delete /, "Ștergere: ").replace(/^șters /, "Șters: "))
     .join(" · ");
 }
 

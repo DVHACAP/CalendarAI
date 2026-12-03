@@ -12,7 +12,8 @@ export default defineConfig({
     port: 5173,
     fs: { strict: !tildeInPath },
     proxy: {
-      "/api": "http://127.0.0.1:8000",
+      // API_PROXY permite un al doilea backend (de ex. pentru verificare) fără să-l oprești pe primul.
+      "/api": process.env.API_PROXY ?? "http://127.0.0.1:8000",
     },
   },
 });

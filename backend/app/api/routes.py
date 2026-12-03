@@ -54,6 +54,7 @@ def pending(request: Request):
         row["expires_at"] = (created + timedelta(seconds=state.gate.timeout)).isoformat()
         row["timeout_seconds"] = state.gate.timeout
         row["suggestion"] = state.gate.conflict_info(row["request_id"])
+        row["replace"] = state.gate.replace_preview(row)
     return rows
 
 
@@ -124,6 +125,16 @@ def abandon_conflict(conflict_id: int, request: Request):
 def confirm(pending_id: int, request: Request):
     try:
         result = _state(request).gate.confirm(pending_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return result.model_dump(mode="json")
+
+
+@router.post("/api/pending/{pending_id}/replace")
+def replace(pending_id: int, request: Request):
+    """Omul păstrează ora cerută: evenimentele cu care se suprapune se șterg."""
+    try:
+        result = _state(request).gate.replace(pending_id)
     except LookupError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return result.model_dump(mode="json")

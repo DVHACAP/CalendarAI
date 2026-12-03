@@ -116,6 +116,7 @@ class SubmitResult(BaseModel):
         "conflict",
         "still_overlaps",
         "abandoned",
+        "replaced",
     ]
     pending_id: int | None = None
     effect: Effect

@@ -53,7 +53,11 @@ export type Pending = {
   timeout_seconds: number;
   effect: Effect;
   suggestion: Suggestion | null;
+  /** Ce s-ar șterge dacă omul păstrează ora cerută; null în modul referință. */
+  replace: Overlap[] | null;
 };
+
+export type ApplyResult = { status: string; message: string; pending_id: number | null };
 
 export type JournalEntry = {
   id: number;
@@ -106,8 +110,9 @@ export const api = {
   pending: () => read<Pending[]>("/api/pending"),
   mode: () => read<{ mode: string }>("/api/mode"),
   setMode: (mode: string) => read("/api/mode", post({ mode })),
-  apply: (operations: unknown[]) => read("/api/apply", post({ operations, wait: false })),
+  apply: (operations: unknown[]) => read<ApplyResult>("/api/apply", post({ operations, wait: false })),
   confirm: (id: number) => read(`/api/pending/${id}/confirm`, post()),
+  replace: (id: number) => read(`/api/pending/${id}/replace`, post()),
   reject: (id: number) => read(`/api/pending/${id}/reject`, post()),
   abandon: (conflictId: number) => read(`/api/conflicts/${conflictId}/abandon`, post()),
   undo: () => read("/api/undo", post()),

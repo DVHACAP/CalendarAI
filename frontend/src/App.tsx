@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, EventItem, JournalEntry, Pending } from "./api";
 import { AssistantPanel } from "./AssistantPanel";
 import { DecisionPanel } from "./DecisionPanel";
@@ -6,7 +6,7 @@ import { ChevronLeft, ChevronRight, Mark, Reset } from "./icons";
 import { JournalPanel } from "./JournalPanel";
 import { ManualPanel } from "./ManualPanel";
 import { addDays, OFFSET, weekTitle } from "./time";
-import { eventKey, WeekGrid } from "./WeekGrid";
+import { eventKey, findClashes, WeekGrid } from "./WeekGrid";
 
 const DEMO_WEEK = "2026-12-07";
 
@@ -26,6 +26,10 @@ export function App() {
   const [tab, setTab] = useState<Tab>("assistant");
   const [selected, setSelected] = useState<EventItem | null>(null);
   const [armedReset, setArmedReset] = useState(false);
+  // Cererea pentru care omul a apăsat „Păstrează ora cerută” și i se cere „Ești sigur?”.
+  const [armedReplace, setArmedReplace] = useState<number | null>(null);
+  // Un interval liber ales pe grilă, ca formularul manual să creeze acolo.
+  const [slot, setSlot] = useState<{ day: string; time: string } | null>(null);
   const mondayRef = useRef(monday);
   mondayRef.current = monday;
 
@@ -67,14 +71,16 @@ export function App() {
     return () => window.clearTimeout(timer);
   }, [armedReset]);
 
-  async function run(action: () => Promise<unknown>) {
+  async function run<T>(action: () => Promise<T>): Promise<T | undefined> {
     setError("");
     setBusy(true);
     try {
-      await action();
+      const result = await action();
       await refresh();
+      return result;
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+      return undefined;
     } finally {
       setBusy(false);
     }
@@ -82,6 +88,12 @@ export function App() {
 
   function select(event: EventItem) {
     setSelected(event);
+    setTab("manual");
+  }
+
+  function pickSlot(day: string, time: string) {
+    setSelected(null);
+    setSlot({ day, time });
     setTab("manual");
   }
 
@@ -97,6 +109,8 @@ export function App() {
 
   const current = pending[0] ?? null;
   const preview = current && current.mode === "proposed" ? current : null;
+  const replacing = current && armedReplace === current.id ? current.replace : null;
+  const clashes = useMemo(() => findClashes(events), [events]);
   const autoCount = journal.filter((entry) => entry.kind === "executat automat").length;
 
   return (
@@ -171,7 +185,10 @@ export function App() {
               events={events}
               preview={preview}
               selectedKey={selected ? eventKey(selected) : ""}
+              replacing={replacing}
               onSelect={select}
+              onPickSlot={pickSlot}
+              clashes={clashes}
             />
           ) : (
             <div className="grid skeleton" aria-busy="true" />
@@ -186,6 +203,11 @@ export function App() {
                   </>
                 ) : null}
                 <span className="key hit-key" /> suprapunere
+                {clashes.size ? (
+                  <>
+                    <span className="key clash-key" /> deja suprapuse
+                  </>
+                ) : null}
                 <span className="sep" />
               </>
             ) : null}
@@ -202,8 +224,20 @@ export function App() {
               pending={current}
               queued={pending.length - 1}
               busy={busy}
+              armed={armedReplace === current.id}
+              onArm={(armed) => setArmedReplace(armed ? current.id : null)}
               onConfirm={() => void run(() => api.confirm(current.id))}
               onReject={() => void run(() => api.reject(current.id))}
+              onMoveTo={(operation) =>
+                void run(async () => {
+                  await api.reject(current.id);
+                  return api.apply([operation]);
+                })
+              }
+              onReplace={() => {
+                setArmedReplace(null);
+                void run(() => api.replace(current.id));
+              }}
               onAbandon={(conflictId) => void run(() => api.abandon(conflictId))}
             />
           ) : null}
@@ -245,8 +279,12 @@ export function App() {
               {tab === "manual" ? (
                 <ManualPanel
                   selected={selected}
+                  selectedClashes={selected ? clashes.get(eventKey(selected)) ?? [] : []}
+                  slot={slot}
+                  monday={monday}
                   busy={busy}
-                  onSubmit={(operation) => void run(() => api.apply([operation]))}
+                  hasPending={pending.length > 0}
+                  onSubmit={(operation) => run(() => api.apply([operation]))}
                   onClear={() => setSelected(null)}
                 />
               ) : null}

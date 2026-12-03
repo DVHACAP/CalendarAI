@@ -1,11 +1,11 @@
-import type { CSSProperties } from "react";
-import type { EventItem, Pending, Target } from "./api";
+import type { CSSProperties, MouseEvent } from "react";
+import type { EventItem, Overlap, Pending, Target } from "./api";
 import { Repeat } from "./icons";
-import { addDays, datePart, dayNumber, minutes, range, shortDay, weekday } from "./time";
+import { addDays, datePart, dayNumber, longDay, minutes, range, shortDay, weekday } from "./time";
 
 const HOUR = 46; // px pe oră; aceeași valoare ca --hour din CSS
 
-type Status = "moving" | "deleting" | "hit" | null;
+type Status = "moving" | "deleting" | "hit" | "clash" | null;
 
 type Block = {
   key: string;
@@ -24,11 +24,42 @@ type Props = {
   events: EventItem[];
   preview: Pending | null;
   selectedKey: string;
+  /** Evenimentele care s-ar șterge, cât timp omul confirmă „Păstrează ora cerută”. */
+  replacing?: Overlap[] | null;
   onSelect: (event: EventItem) => void;
+  /** Clic pe un loc gol din grilă: ziua și ora, rotunjită la jumătate de oră. */
+  onPickSlot?: (day: string, time: string) => void;
+  /** Evenimente deja în calendar care se suprapun între ele (vezi findClashes). */
+  clashes?: Map<string, EventItem[]>;
 };
 
 export function eventKey(event: EventItem): string {
   return `${event.id}|${event.start}`;
+}
+
+/**
+ * Suprapunerile care există deja în calendar, fără nicio cerere: pentru fiecare
+ * eveniment, celelalte evenimente cu care se suprapune. Capetele care se ating
+ * (unul se termină la 15:00, altul începe la 15:00) nu sunt suprapunere.
+ */
+export function findClashes(events: EventItem[]): Map<string, EventItem[]> {
+  const spans = events.map((event) => ({ event, start: Date.parse(event.start), end: Date.parse(event.end) }));
+  spans.sort((a, b) => a.start - b.start);
+  const found = new Map<string, EventItem[]>();
+  const add = (a: EventItem, b: EventItem) => {
+    const list = found.get(eventKey(a)) ?? [];
+    list.push(b);
+    found.set(eventKey(a), list);
+  };
+  for (let i = 0; i < spans.length; i++) {
+    for (let j = i + 1; j < spans.length && spans[j].start < spans[i].end; j++) {
+      if (spans[i].start < spans[j].end) {
+        add(spans[i].event, spans[j].event);
+        add(spans[j].event, spans[i].event);
+      }
+    }
+  }
+  return found;
 }
 
 function targetsEvent(target: Target, event: EventItem): boolean {
@@ -71,7 +102,7 @@ function layout(blocks: Block[]): Block[] {
   return out;
 }
 
-export function WeekGrid({ monday, events, preview, selectedKey, onSelect }: Props) {
+export function WeekGrid({ monday, events, preview, selectedKey, replacing, onSelect, onPickSlot, clashes }: Props) {
   const days = Array.from({ length: 7 }, (_, i) => addDays(monday, i));
   const targets = preview?.effect.targets ?? [];
   // La o sugestie, roșul arată cu ce se lovea cererea originală; sugestia e liberă.
@@ -82,8 +113,9 @@ export function WeekGrid({ monday, events, preview, selectedKey, onSelect }: Pro
   for (const event of events) {
     const day = datePart(event.start);
     if (!days.includes(day)) continue;
-    let status: Status = null;
+    let status: Status = clashes?.has(eventKey(event)) ? "clash" : null;
     if (hits.some((hit) => hit.event_id === event.id && hit.start === event.start)) status = "hit";
+    if (replacing?.some((hit) => hit.event_id === event.id && hit.start === event.start)) status = "deleting";
     for (const target of targets) {
       if (target.op !== "create" && targetsEvent(target, event)) {
         status = target.op === "delete" ? "deleting" : "moving";
@@ -111,7 +143,7 @@ export function WeekGrid({ monday, events, preview, selectedKey, onSelect }: Pro
   requested.forEach((target, index) => addGhost(target, `requested-${index}`, true));
   targets.forEach((target, index) => addGhost(target, `ghost-${index}`, false));
 
-  const visibleHits = blocks.filter((b) => b.status === "hit").length;
+  const visibleHits = blocks.filter((b) => b.event && hits.some((hit) => hit.event_id === b.event!.id && hit.start === b.event!.start)).length;
   const hiddenHits = hits.length - visibleHits;
 
   let first = 7;
@@ -122,6 +154,24 @@ export function WeekGrid({ monday, events, preview, selectedKey, onSelect }: Pro
   }
   last = Math.min(Math.max(last, first + 8), 24);
   const hours = Array.from({ length: last - first }, (_, i) => first + i);
+
+  const pick = (day: string) => (click: MouseEvent<HTMLDivElement>) => {
+    if (!onPickSlot || click.target !== click.currentTarget) return;
+    const offset = click.clientY - click.currentTarget.getBoundingClientRect().top;
+    const half = Math.floor((first * 60 + (offset / HOUR) * 60) / 30) * 30;
+    const clamped = Math.min(Math.max(half, 0), 23 * 60);
+    const time = `${String(Math.floor(clamped / 60)).padStart(2, "0")}:${String(clamped % 60).padStart(2, "0")}`;
+    onPickSlot(day, time);
+  };
+
+  // Perechile din săptămâna afișată, o singură dată fiecare.
+  const pairs: Array<[EventItem, EventItem]> = [];
+  for (const event of events) {
+    if (!days.includes(datePart(event.start))) continue;
+    for (const other of clashes?.get(eventKey(event)) ?? []) {
+      if (eventKey(event) < eventKey(other)) pairs.push([event, other]);
+    }
+  }
 
   const byDay = new Map<string, Block[]>();
   for (const day of days) byDay.set(day, layout(blocks.filter((b) => b.day === day)));
@@ -144,7 +194,12 @@ export function WeekGrid({ monday, events, preview, selectedKey, onSelect }: Pro
           ))}
         </div>
         {days.map((day) => (
-          <div key={day} className={weekday(day) >= 5 ? "day-col weekend" : "day-col"} aria-label={day}>
+          <div
+            key={day}
+            className={`${weekday(day) >= 5 ? "day-col weekend" : "day-col"}${onPickSlot ? " pickable" : ""}`}
+            aria-label={day}
+            onClick={pick(day)}
+          >
             {(byDay.get(day) ?? []).map((block) => {
               const style = {
                 top: ((block.start - first * 60) / 60) * HOUR,
@@ -179,7 +234,7 @@ export function WeekGrid({ monday, events, preview, selectedKey, onSelect }: Pro
                   style={style}
                   onClick={() => onSelect(event)}
                   aria-pressed={selectedKey === block.key}
-                  aria-label={`${event.title}, ${range(event.start, event.end)}${event.location ? `, ${event.location}` : ""}`}
+                  aria-label={`${event.title}, ${range(event.start, event.end)}${event.location ? `, ${event.location}` : ""}${block.status === "clash" ? ", se suprapune cu alt eveniment" : ""}`}
                 >
                   <span className="b-title">
                     {event.series_id ? <Repeat size={11} className="b-repeat" /> : null}
@@ -190,6 +245,7 @@ export function WeekGrid({ monday, events, preview, selectedKey, onSelect }: Pro
                     {!short && event.location ? <span className="b-loc"> · {event.location}</span> : null}
                   </span>
                   {block.status === "hit" ? <span className="b-flag">suprapunere</span> : null}
+                  {block.status === "clash" ? <span className="b-flag">se suprapune</span> : null}
                   {block.status === "deleting" ? <span className="b-flag">se șterge</span> : null}
                 </button>
               );
@@ -197,6 +253,20 @@ export function WeekGrid({ monday, events, preview, selectedKey, onSelect }: Pro
           </div>
         ))}
       </div>
+      {pairs.length ? (
+        <p className="grid-note clash-note">
+          {pairs.length === 1 ? "Suprapunere deja în calendar: " : "Suprapuneri deja în calendar: "}
+          {pairs.map(([a, b], index) => (
+            <span key={`${eventKey(a)}~${eventKey(b)}`}>
+              {index ? "; " : ""}
+              {longDay(datePart(a.start))}{" "}
+              <button type="button" className="link" onClick={() => onSelect(a)}>{a.title}</button> ({range(a.start, a.end)}) și{" "}
+              <button type="button" className="link" onClick={() => onSelect(b)}>{b.title}</button> ({range(b.start, b.end)})
+            </span>
+          ))}
+          . Alege unul ca să-l muți sau să-l ștergi.
+        </p>
+      ) : null}
       {preview && hiddenHits > 0 ? (
         <p className="grid-note">
           {hiddenHits === 1 ? "O suprapunere este" : `${hiddenHits} suprapuneri sunt`} în altă săptămână; vezi lista din decizie.
