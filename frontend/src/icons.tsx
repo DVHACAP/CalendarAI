@@ -72,13 +72,19 @@ export const Reset = (p: IconProps) => (
   </Icon>
 );
 
-/** Marca: o barieră de semnal peste o liniatură de orar. */
+/** Marca: un apus retro peste o planetă, cu o orbită ca bariera porții. */
 export const Mark = (p: IconProps) => (
-  <svg width={p.size ?? 22} height={p.size ?? 22} viewBox="0 0 22 22" aria-hidden="true" focusable="false">
-    <rect x="1" y="1" width="20" height="20" rx="5" fill="var(--ink)" />
-    <path d="M5 8.5h12M5 12h12M5 15.5h12" stroke="#ffffff" strokeOpacity=".22" strokeWidth="1" />
-    <rect x="4.5" y="10.25" width="13" height="3.5" rx="1.75" fill="var(--wait)" />
-    <path d="M7.5 10.25 9.25 13.75M11 10.25l1.75 3.5M14.5 10.25l1.75 3.5" stroke="var(--ink)" strokeWidth="1.3" />
-    <circle cx="6" cy="6" r="1.6" fill="var(--go-bright)" />
+  <svg width={p.size ?? 24} height={p.size ?? 24} viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+    <defs>
+      <clipPath id="mark-planet"><circle cx="12" cy="12" r="8.5" /></clipPath>
+    </defs>
+    <circle cx="12" cy="12" r="8.5" fill="var(--ink)" />
+    <g clipPath="url(#mark-planet)">
+      <rect x="2" y="12.2" width="20" height="2.1" fill="var(--retro-1)" />
+      <rect x="2" y="15.1" width="20" height="2.1" fill="var(--retro-2)" />
+      <rect x="2" y="18" width="20" height="2.1" fill="var(--retro-3)" />
+    </g>
+    <ellipse cx="12" cy="12" rx="11" ry="3.6" fill="none" stroke="var(--ink)" strokeWidth="1.4" transform="rotate(-18 12 12)" />
+    <circle cx="17.6" cy="6.2" r="1.7" fill="var(--go-bright)" stroke="var(--paper)" strokeWidth="1" />
   </svg>
 );
