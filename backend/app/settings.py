@@ -35,7 +35,7 @@ class Settings(BaseSettings):
 
     # Asistentul (clientul MCP) care foloseste Gemini pentru inferenta.
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-2.5-flash"
+    gemini_model: str = "gemini-3.5-flash-lite"
     gemini_temperature: float = 0.0
     gemini_retry_attempts: int = 6
     # Unde asculta proxy-ul pentru unelte MCP (nu calendarul de dedesubt).

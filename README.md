@@ -142,7 +142,7 @@ Fără argument pornește o conversație, ca o întrebare de clarificare să poa
 | Variabilă | Implicit | Rol |
 | --- | --- | --- |
 | `GEMINI_API_KEY` | gol | cheia; merge și `GOOGLE_API_KEY` |
-| `GEMINI_MODEL` | `gemini-2.5-flash` | modelul |
+| `GEMINI_MODEL` | `gemini-3.5-flash-lite` | modelul |
 | `ASSISTANT_MCP_URL` | `http://127.0.0.1:8000/mcp/` | uneltele proxy-ului |
 | `ASSISTANT_TODAY` | gol (acum) | „azi” pentru asistent; `.env.example` îl pune pe 7 decembrie 2026 |
 
@@ -153,7 +153,7 @@ Din cod: `async with AssistantSession() as a: turn = await a.send("...")`. `turn
 Din `backend`, după `uv sync --extra dev`:
 
 ```powershell
-uv run pytest
+uv run --extra dev pytest
 ```
 
 `tests/test_overlap.py` verifică suprapunerea, maparea argumentelor din YAML și excluderea unei apariții. `tests/test_gate.py` verifică execuția automată, respingerea, confirmarea, modul referință, grupul mixt, ștergerea și expirarea. `tests/test_api.py` trece prin rutele HTTP. `tests/test_eval.py` rulează fiecare scenariu din `eval/cases.json`, în ambele moduri, apoi verifică totalurile.
