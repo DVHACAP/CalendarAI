@@ -2,8 +2,8 @@ services:
   radicale:
     image: tomsquest/docker-radicale:latest
     volumes:
-      - ./config/radicale/config:/config/config:ro
-      - ./config/radicale/users:/config/users:ro
+      - ./config/radicale/config:/config/config:z
+      - ./config/radicale/users:/config/users:z
       - radicale-data:/data
     ports:
       - "5232:5232"
@@ -44,7 +44,7 @@ services:
       CONFIRM_TIMEOUT_SECONDS: 120
       # Compose citește aceste valori din .env (care nu intră în imagine).
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
-      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
       ASSISTANT_TODAY: ${ASSISTANT_TODAY:-}
     volumes:
       - proxy-data:/data

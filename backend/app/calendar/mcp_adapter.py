@@ -54,7 +54,11 @@ def parse_tool_payload(text: str) -> object:
         try:
             return json.loads(stripped)
         except json.JSONDecodeError:
-            pass
+            try:
+                obj, _ = json.JSONDecoder().raw_decode(stripped)
+                return obj
+            except json.JSONDecodeError:
+                pass
     return stripped
 
 
